@@ -28,7 +28,7 @@ npx prisma migrate deploy
 
 ## What runs where
 
-| Part | On this PC | On the VPS |
+| Part | On this PC | On the server PC |
 |---|---|---|
 | **App** | Your terminal, via `npm run dev` (not in Docker) | Docker container `app` |
 | **Database** | Container `jr-inventory-db-1`, on port 5435 | Docker container `db` |
@@ -39,7 +39,7 @@ There are two Compose files:
 | File | Purpose | What it starts |
 |---|---|---|
 | `docker-compose.dev.yml` | Local development | Database only |
-| `docker-compose.yml` | Production on the VPS | Database, app and Tailscale |
+| `docker-compose.yml` | Production on the server PC (via `.\jr`) | Database, app and Tailscale |
 
 **On this PC, only `jr-inventory-db-1` should be running.** Seeing no app container in Docker during development is normal.
 
@@ -72,7 +72,7 @@ docker update --restart=no jr-inventory-app-1 jr-inventory-tailscale-1
    ```powershell
    node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
    ```
-   The Google values are only needed for Google sign-in. A password login is enough locally. `TS_AUTHKEY` and `TS_HOSTNAME` are for the VPS only.
+   The Google values are only needed for Google sign-in. A password login is enough locally. `TS_AUTHKEY` and `TS_HOSTNAME` are only for the server PC.
 3. Start the database:
    ```powershell
    docker compose -f docker-compose.dev.yml up -d db
@@ -161,41 +161,24 @@ Then click through whatever you changed at http://localhost:3000, including at p
 
 ---
 
-## Deploying to the VPS
+## Deploying
 
-**Pushing or merging to `main` deploys straight away.** There's no extra step or confirmation.
+The live system runs on an always-on Windows PC (the client's laptop) with the production `docker-compose.yml`, driven by `.\jr`. See **Running the Server** in the [README](../README.md) for setup and every command.
+
+Releasing a change:
 
 1. Work on a branch, never directly on `main`.
-2. Commit and push the branch, then open a pull request.
-3. Merge it into `main`.
-4. GitHub Actions (`.github/workflows/deploy.yml`) connects to the VPS, pulls the code and rebuilds the `app` container.
-5. Migrations run automatically when the new container starts (`docker-entrypoint.sh`).
-6. A Discord message arrives when the container has been rebuilt and started. If none arrives, check the **Actions** tab on GitHub. The message doesn't prove the app is working, so open the live site and check it loads.
+2. Commit and push the branch, then open a pull request, and merge it into `main` when the checks above pass.
+3. On the server PC, in the project folder:
+   ```powershell
+   .\jr update
+   ```
+   It backs up the database, pulls `main`, rebuilds the app, and waits until it's healthy. Migrations run automatically when the new container starts (`docker-entrypoint.sh`).
+4. Open the live site and check that your change works.
 
-### Back up first if the deploy includes a migration
+If a migration went wrong, `.\jr restore backups\<the backup update just took>.sql.gz` puts the data back. Then check out the previous commit and run `.\jr update` again, or fix forward.
 
-Migrations run against real data, and there's no automatic undo. On the VPS:
-
-```bash
-bash /home/brent/jr-inventory/backup-db.sh
-```
-
-### Useful commands on the VPS
-
-Docker on the VPS is rootless, so set this first in each SSH session:
-
-```bash
-export DOCKER_HOST=unix:///run/user/$(id -u)/docker.sock
-cd /home/brent/jr-inventory
-docker compose ps
-docker compose logs -f app
-```
-
-To restore a backup:
-
-```bash
-gunzip -c backups/<file>.sql.gz | docker compose exec -T db psql -U postgres jr_inventory
-```
+`.github/workflows/deploy.yml` deployed to the old Netcup VPS on every push to `main`. That server is gone, so the workflow fails until it's removed or pointed at a new server.
 
 ---
 
@@ -203,9 +186,9 @@ gunzip -c backups/<file>.sql.gz | docker compose exec -T db psql -U postgres jr_
 
 | Don't | Why |
 |---|---|
-| Run plain `docker compose up` on this PC | It starts the production setup. Always add `-f docker-compose.dev.yml`. |
+| Run plain `docker compose up` on this PC | It starts the production setup (project `jr-inventory-prod`, its own database on port 5436). Always add `-f docker-compose.dev.yml` for development. |
 | Run `docker compose down -v` | `-v` deletes the database volume and all your local data. |
-| Forward port 5435 from the VPS while developing | `.env` points at that port, so the local app and `migrate deploy` could change whichever database the forward reaches. |
+| Forward port 5435 from a server while developing | `.env` points at that port, so the local app and `migrate deploy` could change whichever database the forward reaches. |
 | Use **Settings → Reset** unless you mean it | It permanently deletes all sales, batch and reservation history, and a full reset deletes products too. Check which site you're on first. |
 | Push experiments to `main` | Every push to `main` goes live. |
 

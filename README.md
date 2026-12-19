@@ -27,7 +27,7 @@ An inventory management platform built for a friend's clothing business — spec
 | Charts | Recharts |
 | PWA | Serwist v9 |
 | Testing | Vitest + Testing Library |
-| Deployment | Docker + Tailscale Funnel |
+| Deployment | Docker + Tailscale Funnel, driven by `.\jr` (`scripts/jr.ps1`) |
 
 ## Project Structure
 
@@ -77,29 +77,98 @@ npm run create-user -- --email you@example.com --name "Your Name" --role OWNER -
 npm run dev
 ```
 
-### Docker Deployment
+## Running the Server (Windows PC or laptop)
 
-The production stack runs three containers: the Next.js app, PostgreSQL 17, and a Tailscale sidecar that exposes the app via Tailscale Funnel.
+The live system runs in Docker on one always-on Windows PC: the Next.js app, PostgreSQL 17, and a Tailscale container that gives it a public `https://<name>.<tailnet>.ts.net` address through Tailscale Funnel. Phones and other PCs use that address, so the server needs no port forwarding or fixed IP. Everything is driven by one script, `.\jr`.
 
-```bash
-# Build and start all services
-docker compose up -d
+### Prerequisites
 
-# View logs
-docker compose logs -f app
+| What | Why | How to get it |
+|---|---|---|
+| Windows 10 or 11 (64-bit), 8 GB RAM or more | Docker Desktop needs it | Virtualization must be on in the BIOS. Task Manager → Performance → CPU shows "Virtualization: Enabled" |
+| **WSL 2** | Docker Desktop runs Linux containers through it | In PowerShell as Administrator: `wsl --install`, then restart |
+| **Docker Desktop** | Runs the app, database and Tailscale | `winget install -e --id Docker.DockerDesktop`, or docker.com. In its Settings → General, tick **Start Docker Desktop when you sign in**. Free for small businesses (under 250 employees and US$10M revenue) |
+| **Git** | Downloads the app and its updates | `winget install -e --id Git.Git` |
+| **Tailscale account** | The public web address | The auth key comes from the account owner's [admin console](https://login.tailscale.com/admin/settings/keys). HTTPS certificates and Funnel must be allowed in the tailnet ([guide](https://tailscale.com/kb/1223/funnel)) |
+| rclone *(optional, recommended)* | Copies each daily backup to Backblaze B2 | `winget install -e --id Rclone.Rclone`. See **Off-site backups** below |
+
+Not needed on the server: Node.js, npm, or the Tailscale Windows app. They all run inside Docker.
+
+### First-time setup
+
+```powershell
+git clone https://github.com/rhbntm/jr-inventory.git
+cd jr-inventory
+.\jr setup
 ```
 
-Required env vars for Docker (set in `.env`):
+`setup` asks only for what it can't work out itself:
+
+1. **Tailscale name**, which becomes the web address, for example `jr-inventory` → `https://jr-inventory.<tailnet>.ts.net`. To keep an address that was used before, first delete the old machine with that name in the Tailscale admin console.
+2. **Tailscale auth key.** It's only used for the first login.
+3. **Backup to restore** *(optional)*, when the database is empty. Give it a `jr_inventory_….sql.gz` file, for example one downloaded from the Backblaze bucket.
+4. **First owner account**, if there are still no users.
+5. Whether to set **power settings**, so the PC never sleeps when plugged in and closing the lid does nothing.
+
+It also generates the database password and session secret, builds and starts everything, schedules a **daily backup at 3 AM**, takes a first backup, and prints the web address. Running `.\jr setup` again is safe: it keeps what is already set up.
+
+Afterwards, once, in the [Tailscale admin console](https://login.tailscale.com/admin/machines): open the machine → **⋯ → Disable key expiry**. Otherwise the address stops working after about six months.
+
+### Everyday commands
+
+| Command | What it does |
+|---|---|
+| `.\jr status` | What is running, the web address, the last backup |
+| `.\jr start` / `.\jr stop` / `.\jr restart` | Start or stop everything. Data is kept |
+| `.\jr update` | Back up, download the latest version from GitHub, rebuild. Database changes apply automatically |
+| `.\jr backup` | Back up now, into `backups\` |
+| `.\jr restore <file>` | Replace **all** data with a backup. Asks you to type `RESTORE` and backs up the current data first |
+| `.\jr create-user --email … --name … [--role OWNER\|PARTNER] [--password …] [--update]` | Add a user, or reset a password with `--update` |
+| `.\jr logs [app\|db\|tailscale]` | Follow the logs. Ctrl+C stops |
+| `.\jr reset-tailscale` | Log Tailscale in again with a new `TS_AUTHKEY` from `.env` |
+
+After a power cut or restart, sign in to Windows. Docker Desktop starts and brings the app back up by itself. The app stays down while nobody is signed in, so for an unattended PC set Windows to sign in automatically.
+
+### Settings (`.env`)
+
+`setup` creates `.env`. It holds secrets, so never commit or share it, and keep a copy somewhere safe. Without `POSTGRES_PASSWORD`, the existing database can't be opened.
 
 | Variable | Description |
 |---|---|
-| `DATABASE_URL` | Postgres connection string |
-| `NEXTAUTH_SECRET` | Random secret for NextAuth session signing |
-| `NEXTAUTH_URL` | Public URL of the app (e.g. your Tailscale Funnel URL) |
-| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth credentials |
-| `TS_AUTHKEY` | Tailscale reusable auth key |
-| `TS_HOSTNAME` | Tailscale machine hostname |
-| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | Database credentials |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | Database login. Generated. Keep the user as `postgres` so backups restore anywhere |
+| `NEXTAUTH_SECRET` | Signs login sessions. Generated |
+| `NEXTAUTH_URL` | The public address. Filled in from Tailscale |
+| `TS_HOSTNAME` / `TS_AUTHKEY` | Tailscale machine name and first-login key |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Optional, for Google sign-in. Add `<NEXTAUTH_URL>/api/auth/callback/google` as a redirect URI in Google Cloud |
+| `BACKUP_REMOTE` | Optional rclone destination for off-site backups, e.g. `b2:jr-inventory-backups` |
+
+After editing `.env`, run `.\jr restart`.
+
+### Off-site backups
+
+Backups in `backups\` are lost if the laptop is. To also copy them to Backblaze B2:
+
+1. In Backblaze, go to **Application Keys** and create a key limited to the `jr-inventory-backups` bucket.
+2. On the server:
+   ```powershell
+   rclone config create b2 b2 account <keyID> key <applicationKey>
+   ```
+3. In `.env`, set `BACKUP_REMOTE=b2:jr-inventory-backups`. Then check with `.\jr backup`, which should say it copied to the bucket.
+
+Results of the scheduled backups are logged in `backups\backup.log`. `.\jr status` shows the last run.
+
+To restore from Backblaze: download the newest `jr_inventory_….sql.gz` from the bucket in the Backblaze web UI, then `.\jr restore <file>`.
+
+### On a Linux server
+
+`docker-compose.yml` works on Linux as is. Create `.env` with the variables above, setting `NEXTAUTH_URL` to `https://<TS_HOSTNAME>.<tailnet>.ts.net`. Then:
+
+```bash
+docker compose up -d --build
+docker compose logs -f app
+```
+
+`backup-db.sh` is the older Linux backup script, meant to run from cron.
 
 ## Available Scripts
 
@@ -136,18 +205,6 @@ cp .env.test.example .env.test
 docker compose -f docker-compose.dev.yml exec db createdb -U postgres jr_inventory_test
 DATABASE_URL="postgresql://postgres:postgres@localhost:5435/jr_inventory_test?schema=public" npx prisma migrate deploy
 npm test
-```
-
-```bash
-# Run manually
-bash /home/brent/jr-inventory/backup-db.sh
-
-# Schedule with cron (example: daily at 2 AM)
-0 2 * * * /home/brent/jr-inventory/backup-db.sh
-
-# Restore a backup
-gunzip -c backups/<file>.sql.gz | \
-  docker compose exec -T db psql -U postgres jr_inventory
 ```
 
 ## Key Domain Concepts

@@ -9,6 +9,7 @@
     "lint": "eslint",
     "test": "vitest",
     "test:ui": "vitest --ui",
+    "test:coverage": "vitest run --coverage",
     "create-user": "tsx create-user.ts"
   },
   "dependencies": {
@@ -45,6 +46,7 @@
     "@types/node": "^20.19.41",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@vitest/coverage-v8": "^4.1.12",
     "@vitest/ui": "^4.1.6",
     "dotenv": "^17.4.2",
     "eslint": "^9",

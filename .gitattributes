@@ -1,3 +1,7 @@
 # Shell scripts run inside Linux containers and must keep LF line endings,
 # even when checked out on Windows.
 *.sh text eol=lf
+
+# Windows scripts keep CRLF so cmd.exe and Windows PowerShell read them reliably.
+*.cmd text eol=crlf
+*.ps1 text eol=crlf

@@ -36,6 +36,10 @@ COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/package.json ./package.json
 COPY --from=builder /app/prisma.config.ts ./prisma.config.ts
 
+# For `npm run create-user` inside the container (adding or resetting a login)
+COPY --from=builder /app/create-user.ts ./create-user.ts
+COPY --from=builder /app/lib/db.ts ./lib/db.ts
+
 # Copy standalone build and static files
 COPY --from=builder /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
